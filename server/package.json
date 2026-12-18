@@ -1,0 +1,12 @@
+{
+  "name": "quiz-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "schema:check": "prisma validate"
+  },
+  "dependencies": { "express": "^5.2.1" },
+  "devDependencies": { "prisma": "^7.0.0" }
+}
