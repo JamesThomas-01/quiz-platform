@@ -11,12 +11,12 @@ test('speed bonus stays within bounds and wrong answers earn zero', () => {
 
 test('leaderboard sorts public fields without changing the player list', () => {
     const players = [
-        { id: 'a', nickname: 'A', score: 0, socketId: 'private' },
-        { id: 'b', nickname: 'B', score: 800 },
+        { playerId: 'a', nickname: 'A', score: 0, socketId: 'private' },
+        { playerId: 'b', nickname: 'B', score: 800 },
     ]
     assert.deepEqual(formatLeaderboard(players), [
         { playerId: 'b', nickname: 'B', score: 800 },
         { playerId: 'a', nickname: 'A', score: 0 },
     ])
-    assert.equal(players[0].id, 'a')
+    assert.equal(players[0].playerId, 'a')
 })

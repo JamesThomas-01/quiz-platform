@@ -14,7 +14,9 @@ export function createRoom(quizId, hostSocketId) {
     } while (rooms.has(roomCode))
 
     const room = {
-        roomCode, quizId, hostSocketId, status: 'LOBBY', players: [],
+        roomCode, quizId, hostSocketId, hostToken: randomUUID(), status: 'LOBBY', players: [],
+        cleanupTimer: null,
+        lobbyReturns: new Map(),
         questions: [],
         currentQuestionIndex: -1,
         questionEndsAt: null,
@@ -36,19 +38,74 @@ export function joinRoom(code, name, socketId) {
         return { error: 'Nickname already taken' }
     }
 
-    room.players.push({ id: randomUUID(), nickname, socketId, score: 0 })
-    return { room }
+    const player = {
+        playerId: randomUUID(), sessionToken: randomUUID(), nickname, socketId,
+        connected: true, score: 0, selectedOptionId: null, pointsEarned: 0,
+    }
+    clearTimeout(room.cleanupTimer)
+    room.cleanupTimer = null
+    room.players.push(player)
+    return { room, player }
+}
+
+export function restoreSession(payload, socketId) {
+    const { roomCode, playerId, sessionToken, role } = payload ?? {}
+    const room = rooms.get(roomCode)
+    if (!room || !sessionToken) return { error: 'Invalid or expired session' }
+    let previousSocketId
+    let player
+    if (role === 'host' && sessionToken === room.hostToken) {
+        previousSocketId = room.hostSocketId
+        room.hostSocketId = socketId
+    } else {
+        const returning = room.lobbyReturns.get(playerId)
+        player = returning?.player ?? room.players.find(p => p.playerId === playerId)
+        if (role !== 'player' || !player || player.sessionToken !== sessionToken) {
+            return { error: 'Invalid or expired session' }
+        }
+        if (returning) {
+            room.lobbyReturns.delete(playerId)
+            if (room.status !== 'LOBBY' || room.players.some(p =>
+                p.nickname.toLowerCase() === player.nickname.toLowerCase())) {
+                return { error: 'Lobby closed or nickname already taken' }
+            }
+            room.players.push(player)
+        }
+        previousSocketId = player.socketId
+        player.socketId = socketId
+        player.connected = true
+    }
+    clearTimeout(room.cleanupTimer)
+    room.cleanupTimer = null
+    return { room, player, previousSocketId }
 }
 
 export function leaveRoom(roomCode, socketId) {
     const room = rooms.get(roomCode)
     if (!room) return
     if (room.hostSocketId === socketId) {
-        clearTimeout(room.timerHandle)
-        room.timerHandle = null
-        rooms.delete(roomCode)
-        return { closed: true }
+        room.hostSocketId = null
+    } else {
+        const player = room.players.find(p => p.socketId === socketId)
+        if (!player) return
+        player.connected = false
+        player.socketId = null
+        if (room.status === 'LOBBY') {
+            // Remove the seat immediately but allow a tab refresh to reclaim it.
+            room.players.splice(room.players.indexOf(player), 1)
+            const entry = { player }
+            room.lobbyReturns.set(player.playerId, entry)
+            setTimeout(() => {
+                if (room.lobbyReturns.get(player.playerId) === entry) room.lobbyReturns.delete(player.playerId)
+            }, 30000).unref()
+        }
     }
-    room.players = room.players.filter(p => p.socketId !== socketId)
+    if (!room.hostSocketId && !room.players.some(p => p.connected)) {
+        room.cleanupTimer = setTimeout(() => {
+            clearTimeout(room.timerHandle)
+            rooms.delete(roomCode)
+        }, 30 * 60 * 1000)
+        room.cleanupTimer.unref()
+    }
     return { room }
 }

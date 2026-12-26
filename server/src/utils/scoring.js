@@ -6,6 +6,6 @@ export function calculateScore(isCorrect, durationMs, remainingMs) {
 
 export function formatLeaderboard(players) {
     return players
-        .map(({ id, nickname, score }) => ({ playerId: id, nickname, score }))
+        .map(({ playerId, nickname, score }) => ({ playerId, nickname, score }))
         .sort((a, b) => b.score - a.score)
 }

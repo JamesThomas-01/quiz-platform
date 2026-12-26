@@ -3,8 +3,9 @@ import { getRoom } from './roomStore.js'
 import { calculateScore, formatLeaderboard } from '../utils/scoring.js'
 
 export function endIfEveryoneAnswered(io, room) {
-    if (room.status !== 'QUESTION_ACTIVE' || !room.players.length) return
-    if (room.players.every(player => room.answeredPlayerIds.has(player.id))) {
+    if (room.status !== 'QUESTION_ACTIVE') return
+    const active = room.players.filter(p => p.connected)
+    if (active.length && active.every(p => room.answeredPlayerIds.has(p.playerId))) {
         endQuestion(io, room)
     }
 }
@@ -34,6 +35,10 @@ function startQuestion(io, room) {
     const question = room.questions[++room.currentQuestionIndex]
     room.status = 'QUESTION_ACTIVE'
     room.answeredPlayerIds.clear()
+    for (const player of room.players) {
+        player.selectedOptionId = null
+        player.pointsEarned = 0
+    }
     const serverNow = Date.now()
     room.questionEndsAt = serverNow + question.timeLimitSec * 1000
 
@@ -54,21 +59,23 @@ function startQuestion(io, room) {
     })
 }
 
-function submitAnswer(io, room, socketId, optionId) {
+function submitAnswer(io, room, socket, optionId) {
     if (room.status !== 'QUESTION_ACTIVE') return 'No active question'
-    const player = room.players.find(p => p.socketId === socketId)
-    if (!player) return 'Only players can answer'
+    const player = room.players.find(p => p.playerId === socket.data.playerId)
+    if (!player?.connected || player.socketId !== socket.id) return 'Only players can answer'
     const remaining = room.questionEndsAt - Date.now()
     if (remaining < 0) return 'Time is up'
-    if (room.answeredPlayerIds.has(player.id)) return 'Answer already submitted'
+    if (room.answeredPlayerIds.has(player.playerId)) return 'Answer already submitted'
 
     const question = room.questions[room.currentQuestionIndex]
     const option = question.options.find(o => o.id === optionId)
     if (!option) return 'Invalid option for this question'
 
     // Record the answer before broadcasting, with no asynchronous gap.
-    room.answeredPlayerIds.add(player.id)
-    player.score += calculateScore(option.isCorrect, question.timeLimitSec * 1000, remaining)
+    room.answeredPlayerIds.add(player.playerId)
+    player.selectedOptionId = optionId
+    player.pointsEarned = calculateScore(option.isCorrect, question.timeLimitSec * 1000, remaining)
+    player.score += player.pointsEarned
     io.to(room.roomCode).emit('leaderboard_update', formatLeaderboard(room.players))
     endIfEveryoneAnswered(io, room)
 }
@@ -103,16 +110,17 @@ export function registerGameHandlers(io, socket) {
             include: { options: { orderBy: { id: 'asc' } } },
         })
         // A competing start or host disconnect may have happened during the query.
-        if (getRoom(room.roomCode) !== room || room.status !== 'LOBBY') return 'Lobby closed'
+        if (getRoom(room.roomCode) !== room || room.status !== 'LOBBY' || room.hostSocketId !== socket.id) return 'Lobby closed'
         if (!questions.length) return 'Quiz has no questions'
         if (questions.some(q => q.timeLimitSec <= 0 || q.options.length < 2 ||
             q.options.filter(o => o.isCorrect).length !== 1)) return 'Quiz contains an invalid question'
         room.questions = questions
+        room.lobbyReturns.clear()
         startQuestion(io, room)
     })
 
     handle('submit_answer', false, (room, { optionId }) =>
-        submitAnswer(io, room, socket.id, optionId))
+        submitAnswer(io, room, socket, optionId))
 
     handle('next_question', true, room => {
         if (room.status !== 'QUESTION_RESULTS') return 'Wait for question results'
