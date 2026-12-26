@@ -31,7 +31,7 @@ function Lobby({ host, session, players }) {
     </>}
     <h3 className="mt-8">{players.length} player{players.length === 1 ? '' : 's'} connected</h3>
     <div className="flex flex-wrap gap-3 justify-center mt-4">
-      {players.map(p => <span className="chip" key={p.nickname}>{p.nickname}</span>)}
+      {players.map(p => <span className="chip" key={p.playerId}>{p.nickname}</span>)}
     </div>
   </section>
 }
@@ -112,6 +112,8 @@ function Game({ code, role }) {
       {error && <button className="btn" onClick={retry}>Retry</button>}{back}
     </div>}
     {failure && <p className="error" role="alert">{failure}</p>}
+    {ready && !finished && !host && state?.hostConnected === false &&
+      <p role="status">Host disconnected. Waiting for them to reconnect…</p>}
     {state?.quizTitle && <h2>{state.quizTitle}</h2>}
     {state?.phase === phases.lobby && <>
       <Lobby host={host} session={session} players={players}/>
@@ -125,7 +127,7 @@ function Game({ code, role }) {
     </>}
     {(state?.phase === phases.results || finished) && <>
       {state.correctOptionId != null && <p className="panel">Correct answer: <strong>
-        {state.question.options.find(o => o.id === state.correctOptionId)?.text}
+        {state.correctOptionText ?? state.question?.options.find(o => o.id === state.correctOptionId)?.text}
       </strong></p>}
       <Leaderboard state={state} nickname={host ? null : session.nickname} finished={finished}/>
       {finished ? back : host ?

@@ -2,8 +2,14 @@ import { io } from 'socket.io-client'
 import { endpoint } from '../config'
 import { answerEvent, events, phases } from './events'
 
-export const socket = io(endpoint, { autoConnect: false, timeout: 6000 })
 const key = 'quizrush-session'
+export const socket = io(endpoint, {
+  autoConnect: false, timeout: 6000,
+  auth(done) {
+    const { sessionToken, role } = readSession() ?? {}
+    done({ sessionToken, role })
+  },
+})
 let latest = null
 
 export function readSession() {
@@ -17,13 +23,16 @@ export function acceptState(state) {
     latest?.question?.id === state.question?.id && latest?.roomCode === state.roomCode
   latest = { ...state, receivedAt: sameRound && latest ? latest.receivedAt : Date.now(),
     serverNow: sameRound && latest ? latest.serverNow : state.serverNow }
+  if (state.phase === phases.finished) sessionStorage.removeItem(key)
 }
 
-socket.on(events.state, acceptState)
-socket.on(events.lobby, ({ players, answeredCount }) => {
+socket.on(events.state, state => acceptState({
+  ...state, phase: state.status, questionNumber: state.currentQuestionIndex + 1,
+  questionCount: state.totalQuestions, hasAlreadyAnswered: state.hasAnswered,
+}))
+socket.on(events.lobby, ({ players, answeredCount, hostConnected }) => {
   if (!latest || latest.phase === phases.finished) return
-  const leaderboard = latest.leaderboard?.filter(row => players.some(p => p.id === row.playerId))
-  latest = { ...latest, players, leaderboard, answeredCount: answeredCount ?? latest.answeredCount }
+  latest = { ...latest, players, hostConnected, answeredCount: answeredCount ?? latest.answeredCount }
 })
 socket.on(events.question, ({ questionIndex, totalQuestions, text, options, questionEndsAt, serverNow }) => {
   if (!latest) return
@@ -33,7 +42,7 @@ socket.on(events.question, ({ questionIndex, totalQuestions, text, options, ques
     ...latest, phase: phases.active, questionNumber: questionIndex + 1, questionCount: totalQuestions,
     question: { id: questionIndex, text, options, timeLimitSec: (questionEndsAt - serverNow) / 1000 },
     questionEndsAt, serverNow, previousScore, answeredCount: 0,
-    selectedOptionId: null, hasAlreadyAnswered: false, result: null, correctOptionId: null,
+    selectedOptionId: null, hasAlreadyAnswered: false, result: null, correctOptionId: null, correctOptionText: null,
   })
 })
 socket.on(events.leaderboard, leaderboard => {
@@ -53,7 +62,7 @@ socket.on(events.results, payload => {
   if (latest?.phase === phases.active) applyResults(payload)
 })
 socket.on(events.finished, ({ leaderboard }) => {
-  if (latest) latest = { ...latest, phase: phases.finished, leaderboard }
+  if (latest) acceptState({ ...latest, phase: phases.finished, leaderboard })
 })
 socket.on('disconnect', () => { latest = null })
 export const currentState = () => latest
@@ -84,6 +93,9 @@ export async function send([event, payload]) {
   } catch {
     throw new Error('The game server did not respond. Please try again.')
   }
+  if (reply?.code === 'INVALID_SESSION' && readSession()?.roomCode === payload.roomCode) {
+    sessionStorage.removeItem(key)
+  }
   if (reply?.error) throw new Error(reply.error)
   if (event === answerEvent && question && latest?.question === question) {
     latest = { ...latest, selectedOptionId: payload.optionId, hasAlreadyAnswered: true }
@@ -97,14 +109,20 @@ export async function send([event, payload]) {
 export async function enterRoom({ quizId, roomCode, nickname = 'Host' }) {
   const role = quizId ? 'host' : 'player'
   await connect()
-  const reply = await send(quizId ? events.create(quizId) : events.join(roomCode, nickname))
-  const room = quizId
-    ? { roomCode: reply.roomCode, quizId, status: phases.lobby, players: [] }
-    : reply.room
-  if (!reply.ok || !room?.roomCode) throw new Error('Could not enter the room.')
-  const session = { roomCode: room.roomCode, sessionToken: reply.sessionToken, nickname, role }
-  sessionStorage.setItem(key, JSON.stringify(session))
-  latest = null
-  acceptState({ ...room, phase: room.status })
-  return session.roomCode
+  let credentials
+  function remember(data) { credentials = data }
+  if (!quizId) socket.once(events.session, remember)
+  try {
+    const reply = await send(quizId ? events.create(quizId) : events.join(roomCode, nickname))
+    const sessionToken = reply.sessionToken ?? credentials?.sessionToken
+    if (!reply.ok || !reply.roomCode || !sessionToken) throw new Error('Could not enter the room.')
+    const session = { roomCode: reply.roomCode, playerId: reply.playerId, sessionToken, nickname, role }
+    sessionStorage.setItem(key, JSON.stringify(session))
+    latest = null
+    acceptState({ roomCode: reply.roomCode, phase: phases.lobby, players: credentials?.players ?? [],
+      hostConnected: credentials?.hostConnected ?? true })
+    return session.roomCode
+  } finally {
+    socket.off(events.session, remember)
+  }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { currentState, enterRoom, readSession, send, socket } from './socket'
+import { currentState, readSession, send, socket } from './socket'
 import { events, roomUpdates } from './events'
 
 export function useRoom(code, role) {
@@ -26,9 +26,7 @@ export function useRoom(code, role) {
       const connection = socket.id
       timer = setTimeout(() => setError('Still waiting for the room. Try reconnecting.'), 9000)
       try {
-        if (session.sessionToken) await send(events.rejoin(session))
-        else if (role === 'player') await enterRoom(session)
-        else throw new Error('The host connection ended. Create a new room from the dashboard.')
+        await send(events.rejoin(session))
         if (socket.id === connection) update()
       } catch (err) {
         if (!disposed && socket.id === connection && !currentState()) {

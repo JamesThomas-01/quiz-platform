@@ -1,5 +1,7 @@
-// create_room -> {ok:true, roomCode}; join_room -> {ok:true, room:{roomCode,quizId,status,players}}
-// Both can return {ok:false,error}. lobby_update -> {players}.
+// create_room -> {ok:true, roomCode, sessionToken}; join_room -> {ok:true, roomCode, playerId}
+// room_session delivers the private token before the join acknowledgement.
+// reconnect_room uses Socket.IO handshake credentials and sends room_state to the caller only.
+// lobby_update -> {players:[{playerId,nickname,score,connected}],hostConnected,answeredCount}
 // question_start -> {questionIndex,totalQuestions,text,options:[{id,text}],questionEndsAt,serverNow}
 // leaderboard_update -> [{playerId,nickname,score}] once per accepted answer
 // question_results -> {correctOptionId,leaderboard}; game_over -> {leaderboard}
@@ -9,6 +11,7 @@ export const phases = {
 }
 export const answerEvent = 'submit_answer'
 export const events = {
+  session: 'room_session',
   lobby: 'lobby_update',
   question: 'question_start',
   leaderboard: 'leaderboard_update',
@@ -17,8 +20,7 @@ export const events = {
   state: 'room_state',
   create: quizId => ['create_room', { quizId }],
   join: (roomCode, nickname) => ['join_room', { roomCode, nickname }],
-  rejoin: ({ roomCode, sessionToken, nickname, role }) =>
-    ['reconnect_player', { roomCode, sessionToken, nickname, role }],
+  rejoin: ({ roomCode, playerId }) => ['reconnect_room', { roomCode, playerId }],
   start: roomCode => ['start_game', { roomCode }],
   next: roomCode => ['next_question', { roomCode }],
   end: roomCode => ['end_game', { roomCode }],
